@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find the project
+        run: |
+          if [ -z "$(find . -name settings.gradle.kts -print -quit)" ]; then
+            find . -name '*.zip' -exec unzip -oq {} -d unpacked \;
+          fi
+          FILE="$(find . -name settings.gradle.kts -print -quit)"
+          if [ -z "$FILE" ]; then
+            echo "::error::settings.gradle.kts not found. Upload the project zip."
+            exit 1
+          fi
+          echo "DIR=$(dirname "$FILE")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          cd "$DIR"
+          gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Dusk-debug-apk
+          path: ${{ env.DIR }}/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Run unit tests
+        run: cd "$DIR" && gradle testDebugUnitTest --stacktrace
+
+      - name: Show errors
+        if: failure()
+        run: |
+          grep -E "^e:|What went wrong|error:" -A3 build.log | head -80 || true
+
+      - name: Upload log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
